@@ -8,7 +8,7 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage:
-  run_benchmark.sh --tasks TASK --model MODEL --output-dir DIR [options] -- [lm-eval options]
+  run_lm-eval_benchmark.sh --tasks TASK --model MODEL --output-dir DIR [options] -- [lm-eval options]
 
 Required:
   --tasks TASK                 e.g. mmlu_pro, ifeval_pinned, minerva_math500
@@ -28,26 +28,30 @@ Model/API:
 
 Runs:
   --concurrencies 8,32,64,128,256  default: 8,32,64,128,256
-  --repetitions N              number of runs per concurrency (default: 3)
-  --start-run N                first run number for the generated grid (default: 1)
-  --schedule '8:1 32:1 8:2'   explicit order and run numbers (instead of grid)
+  --repetitions N              number of runs per concurrency (default: 5)
+  --schedule-seed N            randomized block order only (default: 1234)
   --grace-seconds N            wait between executed runs (default: 0)
-  --skip-completed             skip runs with matching command and valid result
-  --overwrite                 replace selected existing run(s); archive old files
+  --resume                    skip valid completed runs; retry unfinished runs
+  --overwrite                 rerun the saved grid, archiving existing runs
   --dry-run                   display commands without executing or writing files
+
+Each repetition shuffles all concurrencies independently. By default the output
+root must be new. To resume or overwrite, repeat the original invocation with
+one of those flags. Requires Bash and GNU utilities; actual execution also
+needs lm-eval, jq and flock.
 
 Everything after '--' is passed to lm-eval, e.g.:
   -- --include_path capability/tasks --num_fewshot 5 --batch_size 1 --log_samples
 
 Outputs:
-  DIR/c<concurrency>/run-<number>/    command.txt, run.log, date.txt, time.txt,
-                                     .completed and lm-eval outputs
-  DIR/run_windows.tsv                append-only per-run timestamps for Prometheus
-  DIR/.replaced/c<concurrency>/...   archived runs replaced via --overwrite
+  DIR/c<concurrency>/run-<number>/   command.txt, run.log, date.txt, time.txt,
+                                     and lm-eval outputs
+  DIR/run_windows.tsv                per-run timestamps for Prometheus
+  DIR/run_schedule.tsv               randomized order saved before execution
 
 The timestamps in run_windows.tsv use UTC ISO-8601 and Unix epoch seconds
 (with millisecond precision). Start/end delimit the complete lm-eval CLI process,
-including setup and result writing, but EXCLUDE the inter-run grace period.
+including setup, result writing and output validation, but EXCLUDE inter-run grace.
 Do not query the Prometheus metrics for a run until its status is 'completed'.
 
 IMPORTANT: vLLM is started separately. --revision pins only the local tokenizer.
@@ -59,9 +63,32 @@ fail() {
   exit 2
 }
 
-# The pinned harness writes results_<timestamp>.json under a model directory.
+reject_symlinks() {
+  local path=$1
+  while [[ $path != / && -n $path ]]; do
+    [[ ! -L $path ]] || fail "Refusing symlink: $path"
+    path=${path%/*}
+  done
+}
+
+# The pinned harness writes results_<timestamp>.json and corresponding samples.
 has_result_file() {
-  [[ -n $(find "$1" -type f -name 'results_*.json' -print -quit) ]]
+  local -a results samples
+  local timestamp
+
+  mapfile -d '' -t results < <(find "$1" -type f -name 'results_*.json' -print0)
+  (( ${#results[@]} == 1 )) || return 1
+
+  jq -e -s 'length == 1 and (.[0].results | type == "object" and length > 0)' "${results[0]}" >/dev/null 2>&1 || return 1
+
+  timestamp=${results[0]##*/results_}
+  timestamp=${timestamp%.json}
+
+  mapfile -d '' -t samples < <(find "$(dirname "${results[0]}")" -maxdepth 1 -type f \
+    -name "samples_${tasks}_${timestamp}.jsonl" -print0)
+  (( ${#samples[@]} == 1 )) || return 1
+
+  jq -e -s 'length > 0 and all(.[]; type == "object")' "${samples[0]}" >/dev/null 2>&1
 }
 
 # Write UTC and Unix timestamps derived from the SAME clock reading.
@@ -74,7 +101,7 @@ timestamp_from_ns() {
   timestamp_utc=$(date -u -d "@$timestamp_epoch_s" +'%Y-%m-%dT%H:%M:%S.%3NZ')
 }
 
-# Appends one finished attempt; old records are retained after --overwrite.
+# Append one finished run in execution order.
 append_time_index() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$tasks" "$model" "$concurrency" "$repetition" "$status" "$exit_code" \
@@ -86,16 +113,16 @@ tasks='' model='' tokenizer='' revision='' output_dir=''
 base_url='http://127.0.0.1:8000/v1/completions'
 max_length=4096 client_seed=1234
 tokenizer_backend='huggingface' tokenized_requests='False' extra_model_args=''
-concurrencies='8,32,64,128,256' repetitions=3 start_run=1
-schedule_spec='' schedule_supplied=false grid_supplied=false
-grace_seconds=0 skip_completed=false overwrite=false dry_run=false
+concurrencies='8,32,64,128,256' repetitions=5
+schedule_seed=1234 grace_seconds=0 dry_run=false
+resume=false overwrite=false
 harness_args=()
 
 while (( $# )); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --dry-run) dry_run=true; shift; continue ;;
-    --skip-completed) skip_completed=true; shift; continue ;;
+    --resume) resume=true; shift; continue ;;
     --overwrite) overwrite=true; shift; continue ;;
     --) shift; harness_args=("$@"); break ;;
   esac
@@ -116,11 +143,10 @@ while (( $# )); do
     --tokenizer-backend) tokenizer_backend=$value ;;
     --tokenized-requests) tokenized_requests=$value ;;
     --model-args) extra_model_args=$value ;;
-    --concurrencies) concurrencies=$value; grid_supplied=true ;;
-    --repetitions) repetitions=$value; grid_supplied=true ;;
-    --start-run) start_run=$value; grid_supplied=true ;;
-    --schedule) schedule_spec=$value; schedule_supplied=true ;;
+    --concurrencies) concurrencies=$value ;;
+    --repetitions) repetitions=$value ;;
     --grace-seconds) grace_seconds=$value ;;
+    --schedule-seed) schedule_seed=$value ;;
     --output-dir) output_dir=$value ;;
     *) fail "Unknown option: $option (put native lm-eval options after --)" ;;
   esac
@@ -134,13 +160,12 @@ tokenizer=${tokenizer:-$model}
 [[ $client_seed =~ ^[0-9]+$ ]] || fail '--client-seed must be non-negative'
 [[ $tokenized_requests == True || $tokenized_requests == False ]] || fail '--tokenized-requests must be True or False'
 [[ $grace_seconds =~ ^(0|[1-9][0-9]*)$ ]] || fail '--grace-seconds must be a non-negative integer'
-[[ $start_run =~ ^[1-9][0-9]*$ ]] || fail '--start-run must be positive'
 
 for value in "$tasks" "$model" "$tokenizer" "$revision" "$base_url" "$tokenizer_backend"; do
   [[ $value != *','* ]] || fail 'Comma in model argument is unsupported'
   [[ $value != *$'\n'* && $value != *$'\t'* ]] || fail 'Newlines and tabs in parameters are unsupported'
 done
-[[ $output_dir != *$'\n'* && $output_dir != *$'\t'* ]] || fail 'Newlines and tabs in output directory are unsupported' 
+[[ $output_dir != *$'\n'* && $output_dir != *$'\t'* ]] || fail 'Newlines and tabs in output directory are unsupported'
 
 if [[ -n $extra_model_args ]] && [[ ,$extra_model_args =~ ,(model|base_url|tokenizer|revision|tokenizer_backend|tokenized_requests|max_length|num_concurrent|seed)= ]]; then
   fail '--model-args must not override a dedicated flag'
@@ -151,71 +176,118 @@ for option in "${harness_args[@]}"; do
       fail "Option $option is managed by the wrapper; do not repeat after --" ;;
   esac
 done
-if "$skip_completed" && "$overwrite"; then
-  fail '--skip-completed and --overwrite are mutually exclusive'
+[[ $schedule_seed =~ ^(0|[1-9][0-9]*)$ && ${#schedule_seed} -le 10 && $schedule_seed -le 2147483647 ]] || fail '--schedule-seed must be an integer from 0 to 2147483647'
+[[ $repetitions =~ ^[1-9][0-9]*$ && ${#repetitions} -le 10 && $repetitions -le 2147483647 ]] || fail '--repetitions must be an integer from 1 to 2147483647'
+[[ $concurrencies =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || fail '--concurrencies must be a comma-separated list of positive integers'
+IFS=, read -r -a concurrency_values <<< "$concurrencies"
+declare -A seen_concurrencies=()
+for concurrency in "${concurrency_values[@]}"; do
+  [[ ! -v seen_concurrencies[$concurrency] ]] || fail "Duplicate concurrency: $concurrency"
+  seen_concurrencies[$concurrency]=1
+done
+(( ${#concurrency_values[@]} <= 32768 )) || fail 'Expected at most 32768 concurrency settings'
+mapfile -t concurrency_values < <(printf '%s\n' "${concurrency_values[@]}" | sort -n)
+
+output_dir=$(realpath -ms -- "$output_dir")
+reject_symlinks "$output_dir"
+! "$resume" || ! "$overwrite" || fail '--resume and --overwrite are mutually exclusive'
+if "$resume" || "$overwrite"; then
+  [[ -d $output_dir ]] || fail "Campaign does not exist: $output_dir"
+else
+  [[ ! -e $output_dir ]] || fail "Campaign output already exists: $output_dir. Use --resume, --overwrite, or a new --output-dir."
 fi
 
-schedule=()
-if "$schedule_supplied"; then
-  ! "$grid_supplied" || fail '--schedule cannot be combined with --concurrencies, --repetitions or --start-run'
-  read -r -a schedule <<< "${schedule_spec//,/ }"
-else
-  [[ $repetitions =~ ^[1-9][0-9]*$ ]] || fail '--repetitions must be positive'
-  read -r -a concurrency_values <<< "${concurrencies//,/ }"
-  for concurrency in "${concurrency_values[@]}"; do
-    [[ $concurrency =~ ^[1-9][0-9]*$ ]] || fail "Invalid concurrency: $concurrency"
-    for ((repetition=start_run; repetition<start_run+repetitions; repetition++)); do
-      schedule+=("${concurrency}:${repetition}")
+build_schedule() {
+  local RANDOM=$schedule_seed
+  local repetition concurrency i j value limit temporary
+  local -a order
+  schedule=()
+  # A fresh Fisher-Yates shuffle per block; rejection avoids modulo bias.
+  for ((repetition=1; repetition<=repetitions; repetition++)); do
+    order=("${concurrency_values[@]}")
+    for ((i=${#order[@]}-1; i>0; i--)); do
+      limit=$((32768 / (i + 1) * (i + 1)))
+      while :; do value=$RANDOM; (( value < limit )) && break; done
+      j=$((value % (i + 1)))
+      temporary=${order[i]}; order[i]=${order[j]}; order[j]=$temporary
+    done
+    for concurrency in "${order[@]}"; do
+      schedule+=("$concurrency"$'\t'"$repetition"$'\t'"$output_dir/c$concurrency/run-$repetition")
     done
   done
-fi
-
-(( ${#schedule[@]} > 0 )) || fail 'Run schedule cannot be empty'
-declare -A seen_entries=()
-for entry in "${schedule[@]}"; do
-  [[ $entry =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]] || fail "Invalid schedule entry: $entry"
-  [[ ! -v seen_entries[$entry] ]] || fail "Duplicate run in schedule: $entry"
-  seen_entries[$entry]=1
-done
+}
 
 model_args="model=${model},base_url=${base_url},tokenizer=${tokenizer}"
 [[ -z $revision ]] || model_args+=",revision=${revision}"
 model_args+=",tokenizer_backend=${tokenizer_backend},tokenized_requests=${tokenized_requests},max_length=${max_length}"
 
-if ! "$dry_run"; then
-  command -v lm-eval >/dev/null || fail 'lm-eval is not on PATH; activate the evaluation environment'
-fi
+# This is a Bash runner: no Python interpreter or helper is involved.
+make_command() {
+  run_model_args="${model_args},num_concurrent=${concurrency},seed=${client_seed}"
+  [[ -z $extra_model_args ]] || run_model_args+=",${extra_model_args}"
+  command=(lm-eval run --model local-completions --model_args "$run_model_args"
+    --tasks "$tasks" --output_path "$output" "${harness_args[@]}")
+}
 
+schedule_file="$output_dir/run_schedule.tsv"
+schedule_header=$'planned_sequence\tschedule_seed\tconcurrency\trepetition\toutput_dir'
 index_header=$'tasks\tmodel\tconcurrency\trepetition\tstatus\texit_code\tstarted_utc\tfinished_utc\tstart_epoch_s\tend_epoch_s\telapsed_seconds\toutput_dir'
 time_index="$output_dir/run_windows.tsv"
+schedule_signature() {
+  { printf '%s\0' v1 "$PWD" "$output_dir" "$tasks" "$model_args" "$extra_model_args" "$client_seed" \
+      "$schedule_seed" "$repetitions" "$grace_seconds" "${concurrency_values[*]}" "${harness_args[@]}"
+    cat -- "$schedule_file"
+  } | sha256sum | cut -d ' ' -f1
+}
+
 if ! "$dry_run"; then
-  mkdir -p -- "$output_dir"
-  if [[ -L $time_index ]]; then
-    fail "Refusing symlinked time index: $time_index"
+  for executable in lm-eval jq flock; do command -v "$executable" >/dev/null || fail "$executable is required on PATH"; done
+  if ! "$resume" && ! "$overwrite"; then
+    mkdir -p -- "${output_dir%/*}/"
+    mkdir -- "$output_dir"
   fi
-  if [[ -e $time_index ]]; then
-    [[ -f $time_index ]] || fail "Not a regular time index: $time_index"
-    [[ $(head -n 1 -- "$time_index") == "$index_header" ]] || fail "Unexpected index header: $time_index"
-  else
+  # Lock the campaign directory itself; the lm-eval child inherits the fd.
+  exec {campaign_lock}<"$output_dir"
+  flock -n "$campaign_lock" || fail "Campaign is already running: $output_dir"
+fi
+
+declare -A last_status=() last_start=()
+if "$resume" || "$overwrite"; then
+  for path in "$schedule_file" "$schedule_file.sha256" "$time_index"; do
+    [[ -f $path && ! -L $path ]] || fail "Missing or unsafe campaign file: $path"
+  done
+  [[ $(schedule_signature) == "$(< "$schedule_file.sha256")" ]] || fail 'Saved schedule or invocation differs; use the original options'
+  IFS= read -r header < "$time_index"
+  [[ $header == "$index_header" ]] || fail "Unexpected timing header: $time_index"
+  mapfile -t saved_schedule < "$schedule_file"
+  schedule=()
+  for row in "${saved_schedule[@]:1}"; do
+    schedule+=("${row#*$'\t'*$'\t'}")
+  done
+  while IFS=$'\t' read -r _ _ c r state _ start _; do
+    if [[ $c =~ ^[1-9][0-9]*$ && $r =~ ^[1-9][0-9]*$ ]]; then
+      last_status[$c:$r]=$state
+      last_start[$c:$r]=$start
+    fi
+  done < "$time_index"
+else
+  build_schedule
+  if ! "$dry_run"; then
     printf '%s\n' "$index_header" > "$time_index"
+    {
+      printf '%s\n' "$schedule_header"
+      for ((i=0; i<${#schedule[@]}; i++)); do
+        printf '%s\t%s\t%s\n' "$((i + 1))" "$schedule_seed" "${schedule[i]}"
+      done
+    } > "$schedule_file"
+    schedule_signature > "$schedule_file.sha256"
   fi
 fi
 
 previous_executed=false
-for entry in "${schedule[@]}"; do
-  IFS=: read -r concurrency repetition <<< "$entry"
-  output="${output_dir}/c${concurrency}/run-${repetition}"
-  run_model_args="${model_args},num_concurrent=${concurrency},seed=${client_seed}"
-  [[ -z $extra_model_args ]] || run_model_args+=",${extra_model_args}"
-
-  command=(
-    lm-eval run
-    --model local-completions
-    --model_args "$run_model_args"
-    --tasks "$tasks"
-    --output_path "$output"
-    "${harness_args[@]}"
-  )
+for ((i=0; i<${#schedule[@]}; i++)); do
+  IFS=$'\t' read -r concurrency repetition output <<< "${schedule[i]}"
+  make_command
   printf -v printable_command '%q ' "${command[@]}"
   printable_command=${printable_command% }
 
@@ -224,27 +296,26 @@ for entry in "${schedule[@]}"; do
     continue
   fi
 
-  if [[ -e $output || -L $output ]]; then
-    if "$skip_completed" && [[ -d $output && ! -L $output && -f $output/.completed && -f $output/command.txt ]] \
-      && [[ $(< "$output/command.txt") == "$printable_command" ]] \
-      && has_result_file "$output"; then
-      printf 'SKIP completed concurrency=%s run=%s: %s\n' "$concurrency" "$repetition" "$output"
-      continue
-    fi
-    if ! "$overwrite"; then
-      fail "Output exists: $output (use --skip-completed, --start-run or --overwrite)"
-    fi
-    [[ -d $output && ! -L $output ]] || fail "Cannot replace non-directory or symlink: $output"
-    archive_root="${output_dir}/.replaced/c${concurrency}"
+  reject_symlinks "$output"
+  if "$resume" && [[ ${last_status[$concurrency:$repetition]:-} == completed ]]; then
+    [[ -f $output/command.txt && ! -L $output/command.txt && $(< "$output/command.txt") == "$printable_command" ]] \
+      && [[ -f $output/date.txt && ! -L $output/date.txt ]] \
+      && grep -Fxq "started_utc=${last_start[$concurrency:$repetition]}" "$output/date.txt" \
+      && has_result_file "$output" || fail "Completed run has missing or invalid artifacts: $output"
+    printf 'SKIP completed concurrency=%s repetition=%s\n' "$concurrency" "$repetition"
+    continue
+  fi
+  if [[ -e $output ]]; then
+    [[ -d $output ]] && { "$resume" || "$overwrite"; } || fail "Unexpected run path: $output"
+    archive_root="$output_dir/.replaced/c$concurrency"
+    reject_symlinks "$archive_root"
     mkdir -p -- "$archive_root"
-    archive_path="${archive_root}/run-${repetition}_$(date -u +%Y%m%dT%H%M%S%NZ)"
-    [[ ! -e $archive_path && ! -L $archive_path ]] || fail "Archive collision: $archive_path"
-    mv -- "$output" "$archive_path"
-    printf 'ARCHIVED previous run: %s\n' "$archive_path"
+    archive=$(mktemp -d "$archive_root/run-$repetition.XXXXXX")
+    mv -- "$output" "$archive/"
+    printf 'ARCHIVED %s\n' "$archive"
   fi
 
-  # Only pause before a subsequent EXECUTED run; never before the first
-  # or after the last, and skipped runs do not reset the waiting period.
+  # Pause between runs, outside the measured window.
   if "$previous_executed" && (( grace_seconds > 0 )); then
     printf 'GRACE waiting %ss before concurrency=%s repetition=%s\n' \
       "$grace_seconds" "$concurrency" "$repetition"
@@ -271,7 +342,7 @@ for entry in "${schedule[@]}"; do
 
   # Exit code 0 without a saved result is not a successful benchmark.
   if (( exit_code == 0 )) && ! has_result_file "$output"; then
-    printf 'ERROR: lm-eval exited 0 but no results_*.json was saved: %s\n' "$output" \
+    printf 'ERROR: lm-eval exited 0 but no single valid results_*.json was saved: %s\n' "$output" \
       | tee -a "$output/run.log" >&2
     exit_code=1
   fi
@@ -304,7 +375,6 @@ for entry in "${schedule[@]}"; do
     exit "$exit_code"
   fi
 
-  printf '%s\n' "$finished_utc" > "$output/.completed"
   printf 'COMPLETED concurrency=%s repetition=%s elapsed=%ss\n' \
     "$concurrency" "$repetition" "$elapsed_seconds"
 done

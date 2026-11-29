@@ -1,14 +1,20 @@
 """Score generated HumanEval+ completions inside a disposable, offline QEMU VM.
 
 Run from the llm_benchmarks repository root:
-  python capability/scripts/humanevalplus_evaluate.py --concurrency 8 --run 1 --model google/gemma-2b --yes-reset
-  python capability/scripts/humanevalplus_evaluate.py --all --yes-reset
+  python capability/scripts/humanevalplus_evaluate.py --input capability/results/humanevalplus/gemma-2b --yes-reset
+  python capability/scripts/humanevalplus_evaluate.py --input capability/results/humanevalplus/gemma-2b/c8/run-1 --dry-run
 
+--input accepts a campaign, cN, run, or model directory, or a generated JSONL file.
+Timestamped runs publish samples_humaneval_<stamp>.json beside the generated
+JSONL and add scores to the existing results_<stamp>.json.
+Only the timestamped layout is supported. Scored runs are skipped.
+--dry-run validates inputs without sudo, VM changes, generated-code execution or writes.
 Requires: sudo, virsh, virt-copy-in, virt-customize, virt-cat.
 The working QCOW2 disk is REPLACED for each run. The baseline is preserved.
 """
 
 import argparse
+import gzip
 import hashlib
 import json
 import re
@@ -18,66 +24,42 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_RESULTS = Path("capability/results/humanevalplus")
-IMAGE_DIRECTORY = Path("/var/lib/libvirt/images")
-DEFAULT_BASELINE = IMAGE_DIRECTORY / "humaneval-sandbox-runner-baseline.qcow2"
-DEFAULT_WORKING_DISK = IMAGE_DIRECTORY / "humaneval-sandbox.qcow2"
-DEFAULT_VM = "humaneval-sandbox"
+VM_IMAGE_DIRECTORY = Path("/var/lib/libvirt/images")
+VM_DEFAULT_BASELINE = VM_IMAGE_DIRECTORY / "humaneval-sandbox-runner-baseline.qcow2"
+VM_DEFAULT_WORKING_DISK = VM_IMAGE_DIRECTORY / "humaneval-sandbox.qcow2"
+VM_DEFAULT = "humaneval-sandbox"
 LIBVIRT_CONNECTION = "qemu:///system"
 DATASET_MD5 = "fe585eb4df8c88d844eeb463ea4d0302"
+DATASET_VERSION = "v0.1.10"
+DATASET_PATH = Path(__file__).resolve().parents[1] / f"datasets/HumanEvalPlus-{DATASET_VERSION}.jsonl.gz"
 EVALPLUS_COMMIT = "e5d0ed0bab96280b60b637ec7f15b5e4841b0cb2"
+EVAL_STATUSES = ("pass", "fail", "timeout")
 GUEST_BENCH_DIRECTORY = "/home/ubuntu/humaneval-bench"
 GUEST_RESULT_PATH = f"{GUEST_BENCH_DIRECTORY}/samples_eval_results.json"
-RUN_NAME_PATTERN = re.compile(r"^(?P<slug>[A-Za-z0-9._-]+)_run-(?P<run>[1-9]\d*)\.jsonl$")
+STAMPED_NAME_PATTERN = re.compile(r"generated_humaneval_([A-Za-z0-9][A-Za-z0-9._+-]*)\.jsonl")
 CONCURRENCY_PATTERN = re.compile(r"c([1-9]\d*)")
+RUN_DIRECTORY_PATTERN = re.compile(r"run-([1-9]\d*)")
 EXPECTED_TASK_IDS = {f"HumanEval/{i}" for i in range(164)}
-
-
-def model_slug(model):
-    # Match the generation script's validation and filename convention.
-    if not model or model.startswith("/") or ".." in model.split("/"):
-        raise ValueError("Invalid model name")
-    slug = model.replace("/", "--")
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", slug):
-        raise ValueError("Model name cannot be represented safely as a filename")
-    return slug
 
 
 def args_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--all", action="store_true", help="Evaluate all discovered runs")
-    mode.add_argument("--concurrency", type=int, help="Select a single cN directory")
-    parser.add_argument("--run", type=int, help="Run number for single-run mode")
-    parser.add_argument("--model", help="Model ID (required for single-run; optional --all filter)")
-    parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS)
-    parser.add_argument("--vm", default=DEFAULT_VM)
-    parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
-    parser.add_argument("--working-disk", type=Path, default=DEFAULT_WORKING_DISK)
+    parser.add_argument("--input", required=True, type=Path, help="Campaign, run, cuoncurrency, or model directory, or generated JSONL file")
+    parser.add_argument("--vm", type=str, default=VM_DEFAULT, help="Name of the disposable VM to boot for evaluation")
+    parser.add_argument("--baseline", type=Path, default=VM_DEFAULT_BASELINE)
+    parser.add_argument("--working-disk", type=Path, default=VM_DEFAULT_WORKING_DISK)
     parser.add_argument("--timeout", type=int, default=7800, help="VM runtime limit in seconds")
     parser.add_argument("--shutdown-timeout", type=int, default=120)
     parser.add_argument("--yes-reset", action="store_true", help="Explicitly authorize replacement of the disposable working QCOW2 disk")
+    parser.add_argument("--dry-run", action="store_true", help="Validate inputs and print jobs without sudo, VM changes or result writes")
 
     args = parser.parse_args()
     if args.timeout < 1 or args.shutdown_timeout < 1:
         parser.error("Timeouts must be positive")
 
-    if args.all:
-        if args.run is not None:
-            parser.error("--run is only supported with --concurrency")
-    elif not (1 <= args.concurrency <= 256) or args.run is None or args.run < 1 or not args.model:
-        parser.error("Single-run mode requires --concurrency (1-256), --run and --model")
-
-    if args.model:
-        try:
-            model_slug(args.model)
-        except ValueError as exc:
-            parser.error(str(exc))
-
-    if not args.yes_reset:
+    if not args.yes_reset and not args.dry_run:
         parser.error("This replaces the disposable working disk. Specify --yes-reset")
 
     return args
@@ -104,56 +86,52 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def validate_samples(path, concurrency, run):
-    if path.is_symlink() or not path.is_file():
+def read_generated(path):
+    if not path.is_file():
         raise ValueError(f"Input must be a regular JSONL file: {path}")
-
-    seen = set()
-    with path.open(encoding="utf-8") as stream:
-        for line_number, line in enumerate(stream, 1):
-            if not line.strip():
-                continue
-            try:
-                document = json.loads(line)
-                task_id = document["task_id"]
-                if task_id not in EXPECTED_TASK_IDS or task_id in seen:
-                    raise ValueError("unknown or duplicate task_id")
-                if not isinstance(document.get("completion"), str):
-                    raise ValueError("missing or invalid completion")
-            except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
-                raise ValueError(f"Invalid JSONL at {path}:{line_number}") from exc
-            seen.add(task_id)
-
-    if seen != EXPECTED_TASK_IDS:
-        raise ValueError(f"Expected 164 distinct tasks in {path}; found {len(seen)}")
-
-    generated_sha256 = sha256(path)
-    manifest_path = path.with_suffix(".manifest.json")
-    if manifest_path.exists():
-        if manifest_path.is_symlink():
-            raise ValueError(f"Generation manifest must not be a symlink: {manifest_path}")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        generation = manifest.get("generation", {})
-        if (
-            manifest.get("generated_sha256") != generated_sha256
-            or manifest.get("dataset_md5") != DATASET_MD5
-            or manifest.get("evalplus_commit") != EVALPLUS_COMMIT
-            or manifest.get("task_count") != 164
-            or manifest.get("concurrency") != concurrency
-            or manifest.get("run") != run
-            or model_slug(manifest.get("model")) != path.stem.removesuffix(f"_run-{run}")
-            or generation.get("temperature") != 0
-        ):
-            raise ValueError(f"Generation manifest mismatch: {manifest_path}")
-    else:
-        print(f"WARNING: {path.name}: no generation manifest (pilot/manual run?)", flush=True)
-
-    return generated_sha256
+    snapshot = path.read_bytes()
+    samples = {}
+    for line_number, line in enumerate(snapshot.splitlines(), 1):
+        try:
+            record = json.loads(line)
+            task_id = record["task_id"]
+            if task_id not in EXPECTED_TASK_IDS or task_id in samples or not all(isinstance(record.get(key), str) for key in ("solution", "prompt", "raw_completion")) or "usage" not in record:
+                raise ValueError("invalid or duplicate sample")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid JSONL at {path}:{line_number}") from exc
+        samples[task_id] = record
+    if samples.keys() != EXPECTED_TASK_IDS:
+        raise ValueError(f"Expected 164 distinct tasks in {path}; found {len(samples)}")
+    return snapshot, samples
 
 
-def validate_eval_bytes(raw):
-    document = json.loads(raw)
+def dataset_prompts():
+    prompts, digest = {}, hashlib.md5()
+    with gzip.open(DATASET_PATH, "rb") as stream:
+        for line in stream:
+            digest.update(line)
+            document = json.loads(line)
+            prompts[document["task_id"]] = document["prompt"]
+    if digest.hexdigest() != DATASET_MD5 or prompts.keys() != EXPECTED_TASK_IDS:
+        raise ValueError("Local HumanEval+ dataset does not match the pinned dataset")
+    return prompts
+
+
+def unique_json_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON object fields")
+    return result
+
+
+def validate_guest_results(raw, expected_solutions):
+    document = json.loads(raw, object_pairs_hook=unique_json_object)
+
+    if not isinstance(document, dict):
+        raise ValueError("Incorrect EvalPlus result structure")
+
     evaluations = document.get("eval")
+
     if document.get("hash") != DATASET_MD5 or not isinstance(evaluations, dict):
         raise ValueError("Incorrect dataset hash or EvalPlus result structure")
     if set(evaluations) != EXPECTED_TASK_IDS:
@@ -161,18 +139,60 @@ def validate_eval_bytes(raw):
 
     base_passed = 0
     plus_passed = 0
+
     for task_id, outcomes in evaluations.items():
         if not isinstance(outcomes, list) or len(outcomes) != 1:
             raise ValueError(f"Expected one evaluated completion for {task_id}")
+
         outcome = outcomes[0]
-        if outcome.get("task_id") != task_id:
+
+        if not isinstance(outcome, dict) or outcome.get("task_id") != task_id:
             raise ValueError(f"Wrong task_id inside evaluation for {task_id}")
-        if not all(isinstance(outcome.get(field), str) for field in ("base_status", "plus_status")):
-            raise ValueError(f"Missing evaluation status for {task_id}")
+        if not all(outcome.get(field) in EVAL_STATUSES for field in ("base_status", "plus_status")):
+            raise ValueError(f"Missing or invalid evaluation status for {task_id}")
+        if outcome.get("solution") != expected_solutions[task_id]:
+            raise ValueError(f"Wrong evaluated solution for {task_id}")
+
         base_passed += outcome["base_status"] == "pass"
         plus_passed += outcome["base_status"] == outcome["plus_status"] == "pass"
 
-    return base_passed, plus_passed
+    return {task_id: outcomes[0] for task_id, outcomes in evaluations.items()}, (base_passed, plus_passed)
+
+
+def read_run(path, results_path, samples_path, concurrency):
+    if results_path.is_symlink() or not results_path.is_file():
+        raise ValueError(f"Missing or unsafe run metadata: {results_path}")
+
+    raw_metadata = results_path.read_bytes()
+    metadata = json.loads(raw_metadata)
+
+    if isinstance(metadata, dict) and metadata.get("status") == "completed":
+        # check if generated samples match the sha245 from the metadata
+        if not (samples_path.is_file() and "results" in metadata and sha256(samples_path) == metadata.get("samples_sha256")):
+            raise ValueError(f"Completed results do not match scored samples: {results_path}")
+        return None
+
+    snapshot, records = read_generated(path)
+    try:
+        model_args = metadata["config"]["model_args"]
+        task = metadata["configs"]["humanevalplus"]
+        settings = task["generation_kwargs"]
+        if (
+            metadata["status"] != "generated"
+            or "results" in metadata
+            or metadata["generated_sha256"] != hashlib.sha256(snapshot).hexdigest()
+            or metadata["evalplus_commit"] != EVALPLUS_COMMIT
+            or task["dataset_md5"] != DATASET_MD5
+            or settings["sanitizer_commit"] != EVALPLUS_COMMIT
+            or model_args["num_concurrent"] != concurrency
+            or model_args["model"].replace("/", "__") != path.parent.name
+        ):
+            raise ValueError("metadata does not describe the generated input")
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid generation metadata: {results_path}") from exc
+    if samples_path.exists():
+        raise ValueError(f"Partial scored output; refusing overwrite: {samples_path}")
+    return snapshot, records, metadata, raw_metadata
 
 
 def vm_xml(vm):
@@ -238,41 +258,37 @@ def ensure_vm_stopped(vm, timeout):
 
 
 def jobs_from_args(args):
-    generated_dir = args.results_dir / "generated"
-    if args.all:
-        candidates = sorted(
-            generated_dir.glob("c*/*.jsonl"),
-            key=lambda path: (
-                int(path.parent.name[1:]) if CONCURRENCY_PATTERN.fullmatch(path.parent.name) else -1,
-                path.name,
-            ),
-        )
+    selected = args.input.absolute()
+
+    if selected.is_file():
+        candidates = [selected]
+    elif selected.is_dir():
+        # Bounded discovery: campaign, concurrency, run, or model directory.
+        candidates = [path for prefix in ("c*/run-*/*/", "run-*/*/", "*/", "") for path in selected.glob(prefix + "generated_humaneval_*.jsonl")]
     else:
-        name = f"{model_slug(args.model)}_run-{args.run}.jsonl"
-        candidates = [generated_dir / f"c{args.concurrency}" / name]
+        raise FileNotFoundError(f"Input does not exist: {selected}")
 
     jobs = []
-    for generated_path in candidates:
-        match = RUN_NAME_PATTERN.fullmatch(generated_path.name)
-        concurrency_match = CONCURRENCY_PATTERN.fullmatch(generated_path.parent.name)
-        if match is None or concurrency_match is None:
-            raise ValueError(f"Unexpected run path: {generated_path}")
-        if args.model and model_slug(args.model) != match.group("slug"):
-            continue
-        if not generated_path.is_file():
-            raise FileNotFoundError(f"Missing generated file: {generated_path}")
+    for path in candidates:
+        stamp = STAMPED_NAME_PATTERN.fullmatch(path.name)
+        run = RUN_DIRECTORY_PATTERN.fullmatch(path.parent.parent.name)
+        concurrency = CONCURRENCY_PATTERN.fullmatch(path.parent.parent.parent.name)
 
-        evaluated_path = args.results_dir / "evaluated" / generated_path.parent.name / f"{generated_path.stem}_eval_results.json"
-        jobs.append((generated_path, evaluated_path, int(concurrency_match.group(1)), int(match.group("run"))))
+        if not (stamp and run and concurrency) or ".replaced" in path.parts:
+            raise ValueError(f"Expected cN/run-R/model/generated_humaneval_<stamp>.jsonl: {path}")
 
+        results_path = path.with_name(f"results_{stamp[1]}.json")
+        samples_path = path.with_name(f"samples_humaneval_{stamp[1]}.json")
+        jobs.append((int(concurrency[1]), int(run[1]), path, results_path, samples_path))
     if not jobs:
-        raise ValueError(f"No generated runs found under {generated_dir}")
-    return jobs
+        raise ValueError(f"No matching generated runs found at {selected}")
+    return sorted(jobs)
 
 
 def prepare_working_disk(args, generated_path, temporary_dir):
     working_disk = args.working_disk
     baseline = args.baseline
+
     if baseline == working_disk:
         raise RuntimeError("Baseline and working disk must differ")
     if baseline.is_symlink() or not baseline.is_file():
@@ -287,6 +303,7 @@ def prepare_working_disk(args, generated_path, temporary_dir):
         raise RuntimeError("VM must be shut off before manipulating its disk")
 
     print("Restoring the disposable working disk from the read-only baseline", flush=True)
+
     privileged("rm", "-f", "--", working_disk)
     privileged("cp", "--reflink=auto", "--", baseline, working_disk)
     privileged("chmod", "600", working_disk)
@@ -333,35 +350,24 @@ def prepare_working_disk(args, generated_path, temporary_dir):
     )
 
 
-def evaluation_manifest_path(evaluated_path):
-    name = evaluated_path.stem.removesuffix("_eval_results")
-    return evaluated_path.with_name(f"{name}.evaluation_manifest.json")
-
-
-def evaluate_job(args, generated_path, evaluated_path, concurrency, run):
-    generated_sha256 = validate_samples(generated_path, concurrency, run)
-    manifest_path = evaluation_manifest_path(evaluated_path)
-
-    if evaluated_path.exists():
-        validate_eval_bytes(evaluated_path.read_bytes())
-        if not manifest_path.is_file():
-            raise RuntimeError(f"Existing results have no evaluation manifest: {evaluated_path}")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if manifest.get("generated_sha256") != generated_sha256:
-            raise RuntimeError(f"Existing result belongs to a different input: {evaluated_path}")
-        print(f"Skipping already evaluated run: {evaluated_path}", flush=True)
-        return
-
+def evaluate_in_vm(args, generated_path, snapshot):
     with tempfile.TemporaryDirectory(prefix="humanevalplus-eval-") as temporary_dir:
+        # Stage exactly the bytes whose hash and solutions were validated.
+        transfer_source = Path(temporary_dir) / "validated.jsonl"
+        transfer_source.write_bytes(snapshot)
+
         ensure_vm_stopped(args.vm, args.shutdown_timeout)
-        prepare_working_disk(args, generated_path, temporary_dir)
+        prepare_working_disk(args, transfer_source, temporary_dir)
         detach_network(args.vm)
 
         print(f"Booting offline VM to evaluate {generated_path.name}", flush=True)
         print(f"Monitor: sudo virsh -c {LIBVIRT_CONNECTION} console {args.vm}", flush=True)
+
         started = time.monotonic()
+
         virsh("start", args.vm)
         wait_for_shutdown(args.vm, args.timeout, force_at_timeout=True)
+
         duration = time.monotonic() - started
 
         # Extract JSON from the *stopped* guest via libguestfs.
@@ -370,54 +376,84 @@ def evaluate_job(args, generated_path, evaluated_path, concurrency, run):
             check=True,
             capture_output=True,
         ).stdout
-        base_passed, plus_passed = validate_eval_bytes(raw)
+        return raw, duration
 
-        evaluated_path.parent.mkdir(parents=True, exist_ok=True)
-        if evaluated_path.exists():
-            raise RuntimeError(f"Refusing to overwrite existing result: {evaluated_path}")
-        pending_path = evaluated_path.with_name(evaluated_path.name + ".tmp")
-        pending_path.write_bytes(raw)
-        pending_path.replace(evaluated_path)
 
-        summary = {
-            "generated_input": str(generated_path),
-            "generated_sha256": generated_sha256,
-            "evaluated_output": str(evaluated_path),
-            "evaluated_sha256": hashlib.sha256(raw).hexdigest(),
-            "dataset_md5": DATASET_MD5,
-            "evalplus_commit": EVALPLUS_COMMIT,
-            "concurrency": concurrency,
-            "run": run,
-            "vm": args.vm,
-            "baseline": str(args.baseline),
-            "network": "no libvirt network interface at boot",
-            "base_passed": base_passed,
-            "plus_passed": plus_passed,
-            "total_tasks": 164,
-            "vm_runtime_seconds": round(duration, 2),
-            "completed_utc": datetime.now(timezone.utc).isoformat(),
-        }
-        pending_manifest = manifest_path.with_name(manifest_path.name + ".tmp")
-        pending_manifest.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-        pending_manifest.replace(manifest_path)
-        print(f"RESULT: HumanEval={base_passed}/164, HumanEval+={plus_passed}/164", flush=True)
-        print(f"Saved: {evaluated_path}", flush=True)
+def evaluate_job(args, generated_path, results_path, samples_path, inputs, prompts):
+    snapshot, records, metadata, raw_metadata = inputs
+    solutions = {task_id: record["solution"] for task_id, record in records.items()}
+
+    raw, duration = evaluate_in_vm(args, generated_path, snapshot)
+    outcomes, (base_passed, plus_passed) = validate_guest_results(raw, solutions)
+
+    if results_path.is_symlink() or results_path.read_bytes() != raw_metadata:
+        raise RuntimeError(f"Run metadata changed during evaluation: {results_path}")
+
+    samples = []
+    for task_id, record in records.items():
+        base, plus = (outcomes[task_id][key] for key in ("base_status", "plus_status"))
+        samples.append(
+            {
+                "doc": {"task_id": task_id},
+                "resps": [[record["raw_completion"]]],
+                "doc_hash": hashlib.sha256(prompts[task_id].encode()).hexdigest(),
+                "prompt_hash": hashlib.sha256(record["prompt"].encode()).hexdigest(),
+                "solution": record["solution"],
+                "usage": record["usage"],
+                "base_status": base,
+                "plus_status": plus,
+                "pass@1": int(base == "pass"),
+                "pass@1_plus": int(base == plus == "pass"),
+            }
+        )
+    with samples_path.open("x", encoding="utf-8") as stream:
+        json.dump(samples, stream, ensure_ascii=False, allow_nan=False)
+    metadata.update(status="completed", samples_sha256=sha256(samples_path), vm_runtime_seconds=round(duration, 2), evalplus_commit_verified_in_guest=False, results={"humanevalplus": {"pass@1,none": base_passed / len(records), "pass@1_plus,none": plus_passed / len(records)}})
+    # Publish the completion marker only after the scored samples are written.
+    with tempfile.NamedTemporaryFile(dir=results_path.parent, delete=False) as pending:
+        try:
+            pending.write((json.dumps(metadata, indent=2, allow_nan=False) + "\n").encode())
+            pending.flush()
+            Path(pending.name).replace(results_path)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
+    print(f"Saved: {samples_path} and {results_path}", flush=True)
 
 
 def main():
     args = args_parser()
+    jobs = []
+
+    # Check if required cli tools for interacting with the VM are available
     for tool_name in ("sudo", "virsh", "virt-copy-in", "virt-customize", "virt-cat"):
         if shutil.which(tool_name) is None:
             raise RuntimeError(f"Required tool is missing: {tool_name}")
+
+    # Validate before sudo and keep the validated bytes for the VM transfer.
+    for concurrency, run, generated, results, samples in jobs_from_args(args):
+        inputs = read_run(generated, results, samples, concurrency)
+        if inputs is None:
+            print(f"Skipping already evaluated run: {results}", flush=True)
+        elif args.dry_run:
+            print(f"PLAN concurrency={concurrency} run={run}: {generated} -> {results}")
+        else:
+            jobs.append((concurrency, run, generated, results, samples, inputs))
+    if not jobs:
+        return
+
+    prompts = dataset_prompts()
+
     if args.baseline == args.working_disk:
         raise RuntimeError("Never use the baseline as the VM working disk")
 
-    jobs = jobs_from_args(args)
     print(f"Preparing {len(jobs)} evaluation run(s)", flush=True)
+
     run_command("sudo", "-v")
-    for number, (generated_path, evaluated_path, concurrency, run) in enumerate(jobs, 1):
-        print(f"\n[{number}/{len(jobs)}] {generated_path}", flush=True)
-        evaluate_job(args, generated_path, evaluated_path, concurrency, run)
+
+    for number, (concurrency, run, generated, results, samples, inputs) in enumerate(jobs, 1):
+        print(f"\n[{number}/{len(jobs)}] Evaluating concurrency={concurrency}, repetition={run}: {generated}", flush=True)
+        evaluate_job(args, generated, results, samples, inputs, prompts)
+
     print("Finished. The working VM remains stopped and the baseline is unchanged.", flush=True)
 
 
