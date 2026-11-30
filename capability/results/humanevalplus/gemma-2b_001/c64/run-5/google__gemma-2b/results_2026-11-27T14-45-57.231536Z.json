@@ -63,8 +63,8 @@
     "elapsed_seconds": 12.818,
     "client_concurrency_upper_bound": 64
   },
-  "samples_sha256": "beb4eac6a03ef3af12efce2568541dc9c0b9c8a1d6429dbfee2269e8da3c3dfa",
-  "vm_runtime_seconds": 41.49,
+  "samples_sha256": "bee284d2d9b1af5961133ae32cfc76eebdc9de878867a0c5af76b095875edc90",
+  "vm_runtime_seconds": 41.5,
   "evalplus_commit_verified_in_guest": false,
   "results": {
     "humanevalplus": {
