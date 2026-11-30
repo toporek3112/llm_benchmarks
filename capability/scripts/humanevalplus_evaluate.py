@@ -7,7 +7,7 @@ Run from the llm_benchmarks repository root:
 --input accepts a campaign, cN, run, or model directory, or a generated JSONL file.
 Timestamped runs publish samples_humaneval_<stamp>.jsonl beside the generated
 JSONL and add scores to the existing results_<stamp>.json.
-Only the timestamped layout is supported. Scored runs are skipped.
+Only the timestamped layout is supported. Runs with valid scored JSONL are skipped.
 --dry-run validates inputs without sudo, VM changes, generated-code execution or writes.
 Requires: sudo, virsh, virt-copy-in, virt-customize, virt-cat.
 The working QCOW2 disk is REPLACED for each run. The baseline is preserved.
@@ -165,11 +165,10 @@ def read_run(path, results_path, samples_path, concurrency):
 
     raw_metadata = results_path.read_bytes()
     metadata = json.loads(raw_metadata)
-
-    if isinstance(metadata, dict) and metadata.get("status") == "completed":
-        # check if generated samples match the sha245 from the metadata
+    completed = isinstance(metadata, dict) and metadata.get("status") == "completed"
+    if completed and samples_path.exists():
         if not (samples_path.is_file() and "results" in metadata and sha256(samples_path) == metadata.get("samples_sha256")):
-            raise ValueError(f"Missing or mismatched scored JSONL: {samples_path}")
+            raise ValueError(f"Mismatched scored JSONL: {samples_path}")
         return None
 
     snapshot, records = read_generated(path)
@@ -178,8 +177,7 @@ def read_run(path, results_path, samples_path, concurrency):
         task = metadata["configs"]["humanevalplus"]
         settings = task["generation_kwargs"]
         if (
-            metadata["status"] != "generated"
-            or "results" in metadata
+            (not completed and (metadata["status"] != "generated" or "results" in metadata))
             or metadata["generated_sha256"] != hashlib.sha256(snapshot).hexdigest()
             or metadata["evalplus_commit"] != EVALPLUS_COMMIT
             or task["dataset_md5"] != DATASET_MD5
