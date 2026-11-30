@@ -186,8 +186,9 @@ def request_completion(task, args):
             answer = json.load(response)
 
     except HTTPError as exc:
+        error_body = exc.read().decode("utf-8", errors="replace")
         exc.close()
-        raise RuntimeError(f"{task['task_id']}: vLLM HTTP {exc.code}") from exc
+        raise RuntimeError(f"{task['task_id']}: vLLM HTTP {exc.code}: {error_body}") from exc
 
     except URLError as exc:
         raise RuntimeError(f"{task['task_id']}: vLLM connectivity failure: {exc}") from exc

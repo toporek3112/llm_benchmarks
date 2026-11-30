@@ -5,7 +5,7 @@ Run from the llm_benchmarks repository root:
   python capability/scripts/humanevalplus_evaluate.py --input capability/results/humanevalplus/gemma-2b/c8/run-1 --dry-run
 
 --input accepts a campaign, cN, run, or model directory, or a generated JSONL file.
-Timestamped runs publish samples_humaneval_<stamp>.json beside the generated
+Timestamped runs publish samples_humaneval_<stamp>.jsonl beside the generated
 JSONL and add scores to the existing results_<stamp>.json.
 Only the timestamped layout is supported. Scored runs are skipped.
 --dry-run validates inputs without sudo, VM changes, generated-code execution or writes.
@@ -160,8 +160,8 @@ def validate_guest_results(raw, expected_solutions):
 
 
 def read_run(path, results_path, samples_path, concurrency):
-    if results_path.is_symlink() or not results_path.is_file():
-        raise ValueError(f"Missing or unsafe run metadata: {results_path}")
+    if not results_path.is_file():
+        raise ValueError(f"Missing run metadata: {results_path}")
 
     raw_metadata = results_path.read_bytes()
     metadata = json.loads(raw_metadata)
@@ -169,7 +169,7 @@ def read_run(path, results_path, samples_path, concurrency):
     if isinstance(metadata, dict) and metadata.get("status") == "completed":
         # check if generated samples match the sha245 from the metadata
         if not (samples_path.is_file() and "results" in metadata and sha256(samples_path) == metadata.get("samples_sha256")):
-            raise ValueError(f"Completed results do not match scored samples: {results_path}")
+            raise ValueError(f"Missing or mismatched scored JSONL: {samples_path}")
         return None
 
     snapshot, records = read_generated(path)
@@ -278,7 +278,7 @@ def jobs_from_args(args):
             raise ValueError(f"Expected cN/run-R/model/generated_humaneval_<stamp>.jsonl: {path}")
 
         results_path = path.with_name(f"results_{stamp[1]}.json")
-        samples_path = path.with_name(f"samples_humaneval_{stamp[1]}.json")
+        samples_path = path.with_name(f"samples_humaneval_{stamp[1]}.jsonl")
         jobs.append((int(concurrency[1]), int(run[1]), path, results_path, samples_path))
     if not jobs:
         raise ValueError(f"No matching generated runs found at {selected}")
@@ -386,7 +386,7 @@ def evaluate_job(args, generated_path, results_path, samples_path, inputs, promp
     raw, duration = evaluate_in_vm(args, generated_path, snapshot)
     outcomes, (base_passed, plus_passed) = validate_guest_results(raw, solutions)
 
-    if results_path.is_symlink() or results_path.read_bytes() != raw_metadata:
+    if results_path.read_bytes() != raw_metadata:
         raise RuntimeError(f"Run metadata changed during evaluation: {results_path}")
 
     samples = []
@@ -407,7 +407,8 @@ def evaluate_job(args, generated_path, results_path, samples_path, inputs, promp
             }
         )
     with samples_path.open("x", encoding="utf-8") as stream:
-        json.dump(samples, stream, ensure_ascii=False, allow_nan=False)
+        for sample in samples:
+            stream.write(json.dumps(sample, ensure_ascii=False, allow_nan=False) + "\n")
     metadata.update(status="completed", samples_sha256=sha256(samples_path), vm_runtime_seconds=round(duration, 2), evalplus_commit_verified_in_guest=False, results={"humanevalplus": {"pass@1,none": base_passed / len(records), "pass@1_plus,none": plus_passed / len(records)}})
     # Publish the completion marker only after the scored samples are written.
     with tempfile.NamedTemporaryFile(dir=results_path.parent, delete=False) as pending:
