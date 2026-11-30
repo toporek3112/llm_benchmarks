@@ -1,7 +1,21 @@
-
 {
   "version": "0.2.0",
   "configurations": [
+    {
+      "name": "Debug HumanEval+ Generation",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/capability/scripts/humanevalplus_generate.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "stopOnEntry": true,
+      "args": [
+        "--model", "google/gemma-2b",
+        "--output-dir", "${input:humanevalGenerationOutputDir}",
+        "--concurrencies", "8,16",
+        "--repetitions", "2"
+      ]
+    },
     {
       "name": "Debug HumanEval+ Evaluation",
       "type": "debugpy",
@@ -16,6 +30,14 @@
         "--run", "1",
         "--yes-reset"
       ]
+    }
+  ],
+  "inputs": [
+    {
+      "id": "humanevalGenerationOutputDir",
+      "type": "promptString",
+      "description": "New HumanEval+ campaign output directory (relative to the workspace)",
+      "default": "capability/results/humanevalplus/gemma-2b_debug"
     }
   ]
 }
