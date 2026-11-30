@@ -12,7 +12,7 @@ Usage:
 
 Required:
   --tasks TASK                 e.g. mmlu_pro, ifeval_pinned, minerva_math500
-  --model MODEL                exact name returned by vLLM /v1/models
+  --model MODEL                exact name returned by vLLM /v1/models (curl -fsS http://localhost:8000/v1/models)
   --output-dir DIR             dedicated directory per benchmark and model
 
 Model/API:
@@ -27,13 +27,13 @@ Model/API:
   --model-args KEY=VAL,...     additional lm-eval model arguments
 
 Runs:
-  --concurrencies 8,32,64,128,256  default: 8,32,64,128,256
-  --repetitions N              number of runs per concurrency (default: 5)
-  --schedule-seed N            randomized block order only (default: 1234)
-  --grace-seconds N            wait between executed runs (default: 0)
-  --resume                    skip valid completed runs; retry unfinished runs
-  --overwrite                 rerun the saved grid, archiving existing runs
-  --dry-run                   display commands without executing or writing files
+  --concurrencies 8,32,64,128,256   default: 8,32,64,128,256
+  --repetitions N                   number of runs per concurrency (default: 5)
+  --schedule-seed N                 randomized block order only (default: 1234)
+  --grace-seconds N                 wait between executed runs (default: 0)
+  --resume                          skip valid completed runs; retry unfinished runs
+  --overwrite                       rerun the saved grid, archiving existing runs
+  --dry-run                         display commands without executing or writing files
 
 Each repetition shuffles all concurrencies independently. By default the output
 root must be new. To resume or overwrite, repeat the original invocation with
@@ -41,7 +41,11 @@ one of those flags. Requires Bash and GNU utilities; actual execution also
 needs lm-eval, jq and flock.
 
 Everything after '--' is passed to lm-eval, e.g.:
-  -- --include_path capability/tasks --num_fewshot 5 --batch_size 1 --log_samples
+  -- 
+  --include_path capability/tasks 
+  --num_fewshot 5 
+  --batch_size 1
+  --log_samples
 
 Outputs:
   DIR/c<concurrency>/run-<number>/   command.txt, run.log, date.txt, time.txt,
@@ -71,10 +75,10 @@ reject_symlinks() {
   done
 }
 
-# The pinned harness writes results_<timestamp>.json and corresponding samples.
+# Validate aggregated results and corresponding per-task sample files.
 has_result_file() {
-  local -a results samples
-  local timestamp
+  local -a results
+  local timestamp task_names task_name sample_file
 
   mapfile -d '' -t results < <(find "$1" -type f -name 'results_*.json' -print0)
   (( ${#results[@]} == 1 )) || return 1
@@ -84,11 +88,18 @@ has_result_file() {
   timestamp=${results[0]##*/results_}
   timestamp=${timestamp%.json}
 
-  mapfile -d '' -t samples < <(find "$(dirname "${results[0]}")" -maxdepth 1 -type f \
-    -name "samples_${tasks}_${timestamp}.jsonl" -print0)
-  (( ${#samples[@]} == 1 )) || return 1
+  # Extract the individual evaluated tasks from the results metadata.
+  task_names=$(jq -er '."n-samples" | keys[]' "${results[0]}") || return 1
+  [[ -n $task_names ]] || return 1
 
-  jq -e -s 'length > 0 and all(.[]; type == "object")' "${samples[0]}" >/dev/null 2>&1
+  # Validate the corresponding sample file for every individual task.
+  while IFS= read -r task_name; do
+    sample_file="$(dirname "${results[0]}")/samples_${task_name}_${timestamp}.jsonl"
+
+    [[ -s $sample_file ]] || return 1
+
+    jq -e -s 'length > 0 and all(.[]; type == "object")' "$sample_file" >/dev/null 2>&1 || return 1
+  done <<< "$task_names"
 }
 
 # Write UTC and Unix timestamps derived from the SAME clock reading.
@@ -109,13 +120,24 @@ append_time_index() {
     "$elapsed_seconds" "$output" >> "$time_index"
 }
 
-tasks='' model='' tokenizer='' revision='' output_dir=''
+# Globals
+tasks='' 
+model=''
+tokenizer=''
+revision=''
+output_dir=''
 base_url='http://127.0.0.1:8000/v1/completions'
 max_length=4096 client_seed=1234
-tokenizer_backend='huggingface' tokenized_requests='False' extra_model_args=''
-concurrencies='8,32,64,128,256' repetitions=5
-schedule_seed=1234 grace_seconds=0 dry_run=false
-resume=false overwrite=false
+tokenizer_backend='huggingface' 
+tokenized_requests='False'
+extra_model_args=''
+concurrencies='8,32,64,128,256' 
+repetitions=5
+schedule_seed=1234 
+grace_seconds=0 
+dry_run=false
+resume=false 
+overwrite=false
 harness_args=()
 
 while (( $# )); do
@@ -342,9 +364,9 @@ for ((i=0; i<${#schedule[@]}; i++)); do
 
   # Exit code 0 without a saved result is not a successful benchmark.
   if (( exit_code == 0 )) && ! has_result_file "$output"; then
-    printf 'ERROR: lm-eval exited 0 but no single valid results_*.json was saved: %s\n' "$output" \
-      | tee -a "$output/run.log" >&2
-    exit_code=1
+		printf 'ERROR: lm-eval exited 0 but artifact validation failed: %s\n' "$output" \
+			| tee -a "$output/run.log" >&2
+		exit_code=1
   fi
 
   end_ns=$(date +%s%N)
