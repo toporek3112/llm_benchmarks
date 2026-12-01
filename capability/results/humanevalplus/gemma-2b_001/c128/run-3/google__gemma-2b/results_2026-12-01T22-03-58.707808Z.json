@@ -1,0 +1,75 @@
+{
+  "configs": {
+    "humanevalplus": {
+      "dataset_path": "/home/toporek3112/Projects/llm_benchmarks/capability/datasets/HumanEvalPlus-v0.1.10.jsonl.gz",
+      "dataset_version": "v0.1.10",
+      "dataset_md5": "fe585eb4df8c88d844eeb463ea4d0302",
+      "num_fewshot": 0,
+      "generation_kwargs": {
+        "temperature": 0,
+        "max_tokens": 768,
+        "n": 1,
+        "top_p": 1.0,
+        "include_stop_str_in_output": false,
+        "mode": "base",
+        "prompt": "dataset prompt stripped plus newline",
+        "add_special_tokens": true,
+        "stop": [
+          "<|endoftext|>",
+          "<|endofmask|>",
+          "</s>",
+          "\nif __name__",
+          "\ndef main(",
+          "\nprint(",
+          "\ndef ",
+          "\nclass ",
+          "\nimport ",
+          "\nfrom ",
+          "\nassert "
+        ],
+        "sanitizer_commit": "e5d0ed0bab96280b60b637ec7f15b5e4841b0cb2"
+      }
+    }
+  },
+  "evalplus_commit": "e5d0ed0bab96280b60b637ec7f15b5e4841b0cb2",
+  "script_sha256": "ef3551dad01d40893fa463aca346f83160de08354069271350690cc1c2eecdfa",
+  "status": "completed",
+  "config": {
+    "model": "local-completions",
+    "model_args": {
+      "model": "google/gemma-2b",
+      "base_url": "http://127.0.0.1:8000/v1/completions",
+      "tokenizer": null,
+      "seed": 0,
+      "tokenizer_revision": "9cf48e52b224239de00d483ec8eb84fb8d0f3a3a",
+      "num_concurrent": 128
+    },
+    "timeout": 300,
+    "grace_seconds": 60
+  },
+  "n-samples": {
+    "humanevalplus": {
+      "original": 164,
+      "effective": 164
+    }
+  },
+  "date": 1796163539.574096,
+  "generated_sha256": "8994488aca7ed2961aa21999bf46527ef36d88ae2bc2323ead4207e792654c3f",
+  "generation_timing": {
+    "started_utc": "2026-12-01T22:18:59.574096Z",
+    "start_epoch_s": 1796163539.574096,
+    "finished_utc": "2026-12-01T22:19:12.216279Z",
+    "end_epoch_s": 1796163552.216279,
+    "elapsed_seconds": 12.642,
+    "client_concurrency_upper_bound": 128
+  },
+  "samples_sha256": "0d9f3885d228c33d0a3a024ca0547ec153284ddadac07eae4dfe666517e37a7b",
+  "vm_runtime_seconds": 41.54,
+  "evalplus_commit_verified_in_guest": false,
+  "results": {
+    "humanevalplus": {
+      "pass@1,none": 0.23780487804878048,
+      "pass@1_plus,none": 0.18902439024390244
+    }
+  }
+}

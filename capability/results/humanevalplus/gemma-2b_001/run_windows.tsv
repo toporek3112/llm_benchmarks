@@ -1,0 +1,26 @@
+tasks	model	concurrency	repetition	status	exit_code	started_utc	finished_utc	start_epoch_s	end_epoch_s	elapsed_seconds	output_dir
+humanevalplus	google/gemma-2b	32	1	completed		2026-12-01T22:03:59.880552Z	2026-12-01T22:04:19.285310Z	1796162639.880552	1796162659.285310	19.405	capability/results/humanevalplus/gemma-2b_001/c32/run-1
+humanevalplus	google/gemma-2b	64	1	completed		2026-12-01T22:05:20.597203Z	2026-12-01T22:05:34.277637Z	1796162720.597203	1796162734.277637	13.680	capability/results/humanevalplus/gemma-2b_001/c64/run-1
+humanevalplus	google/gemma-2b	256	1	completed		2026-12-01T22:06:35.598188Z	2026-12-01T22:06:48.018256Z	1796162795.598188	1796162808.018256	12.420	capability/results/humanevalplus/gemma-2b_001/c256/run-1
+humanevalplus	google/gemma-2b	8	1	completed		2026-12-01T22:07:49.440253Z	2026-12-01T22:08:36.182881Z	1796162869.440253	1796162916.182881	46.743	capability/results/humanevalplus/gemma-2b_001/c8/run-1
+humanevalplus	google/gemma-2b	128	1	completed		2026-12-01T22:09:37.346060Z	2026-12-01T22:09:49.896983Z	1796162977.346060	1796162989.896983	12.551	capability/results/humanevalplus/gemma-2b_001/c128/run-1
+humanevalplus	google/gemma-2b	32	2	completed		2026-12-01T22:10:51.249919Z	2026-12-01T22:11:08.722451Z	1796163051.249919	1796163068.722451	17.473	capability/results/humanevalplus/gemma-2b_001/c32/run-2
+humanevalplus	google/gemma-2b	128	2	completed		2026-12-01T22:12:10.095233Z	2026-12-01T22:12:22.578022Z	1796163130.095233	1796163142.578022	12.483	capability/results/humanevalplus/gemma-2b_001/c128/run-2
+humanevalplus	google/gemma-2b	64	2	completed		2026-12-01T22:13:23.816797Z	2026-12-01T22:13:37.534718Z	1796163203.816797	1796163217.534718	13.718	capability/results/humanevalplus/gemma-2b_001/c64/run-2
+humanevalplus	google/gemma-2b	8	2	completed		2026-12-01T22:14:38.766108Z	2026-12-01T22:15:25.335852Z	1796163278.766108	1796163325.335852	46.570	capability/results/humanevalplus/gemma-2b_001/c8/run-2
+humanevalplus	google/gemma-2b	256	2	completed		2026-12-01T22:16:26.543466Z	2026-12-01T22:16:39.401705Z	1796163386.543466	1796163399.401705	12.858	capability/results/humanevalplus/gemma-2b_001/c256/run-2
+humanevalplus	google/gemma-2b	32	3	completed		2026-12-01T22:17:40.724972Z	2026-12-01T22:17:58.110691Z	1796163460.724972	1796163478.110691	17.386	capability/results/humanevalplus/gemma-2b_001/c32/run-3
+humanevalplus	google/gemma-2b	128	3	completed		2026-12-01T22:18:59.574096Z	2026-12-01T22:19:12.216279Z	1796163539.574096	1796163552.216279	12.642	capability/results/humanevalplus/gemma-2b_001/c128/run-3
+humanevalplus	google/gemma-2b	256	3	completed		2026-12-01T22:20:13.525060Z	2026-12-01T22:20:24.935241Z	1796163613.525060	1796163624.935241	11.410	capability/results/humanevalplus/gemma-2b_001/c256/run-3
+humanevalplus	google/gemma-2b	64	3	completed		2026-12-01T22:21:26.106775Z	2026-12-01T22:21:38.646209Z	1796163686.106775	1796163698.646209	12.539	capability/results/humanevalplus/gemma-2b_001/c64/run-3
+humanevalplus	google/gemma-2b	8	3	completed		2026-12-01T22:22:39.903926Z	2026-12-01T22:23:23.269092Z	1796163759.903926	1796163803.269092	43.365	capability/results/humanevalplus/gemma-2b_001/c8/run-3
+humanevalplus	google/gemma-2b	128	4	completed		2026-12-01T22:24:24.449017Z	2026-12-01T22:24:37.000713Z	1796163864.449017	1796163877.000713	12.552	capability/results/humanevalplus/gemma-2b_001/c128/run-4
+humanevalplus	google/gemma-2b	64	4	completed		2026-12-01T22:25:38.243517Z	2026-12-01T22:25:51.937564Z	1796163938.243517	1796163951.937564	13.694	capability/results/humanevalplus/gemma-2b_001/c64/run-4
+humanevalplus	google/gemma-2b	32	4	completed		2026-12-01T22:26:53.112386Z	2026-12-01T22:27:10.817522Z	1796164013.112386	1796164030.817522	17.705	capability/results/humanevalplus/gemma-2b_001/c32/run-4
+humanevalplus	google/gemma-2b	256	4	completed		2026-12-01T22:28:12.196524Z	2026-12-01T22:28:24.479362Z	1796164092.196524	1796164104.479362	12.283	capability/results/humanevalplus/gemma-2b_001/c256/run-4
+humanevalplus	google/gemma-2b	8	4	completed		2026-12-01T22:29:25.754928Z	2026-12-01T22:30:12.430168Z	1796164165.754928	1796164212.430168	46.675	capability/results/humanevalplus/gemma-2b_001/c8/run-4
+humanevalplus	google/gemma-2b	32	5	completed		2026-12-01T22:31:13.698354Z	2026-12-01T22:31:30.955244Z	1796164273.698354	1796164290.955244	17.257	capability/results/humanevalplus/gemma-2b_001/c32/run-5
+humanevalplus	google/gemma-2b	64	5	completed		2026-12-01T22:32:32.416294Z	2026-12-01T22:32:46.155397Z	1796164352.416294	1796164366.155397	13.739	capability/results/humanevalplus/gemma-2b_001/c64/run-5
+humanevalplus	google/gemma-2b	8	5	completed		2026-12-01T22:33:47.487180Z	2026-12-01T22:34:34.105021Z	1796164427.487180	1796164474.105021	46.618	capability/results/humanevalplus/gemma-2b_001/c8/run-5
+humanevalplus	google/gemma-2b	128	5	completed		2026-12-01T22:35:35.308058Z	2026-12-01T22:35:47.790268Z	1796164535.308058	1796164547.790268	12.482	capability/results/humanevalplus/gemma-2b_001/c128/run-5
+humanevalplus	google/gemma-2b	256	5	completed		2026-12-01T22:36:48.990292Z	2026-12-01T22:37:01.217059Z	1796164608.990292	1796164621.217059	12.227	capability/results/humanevalplus/gemma-2b_001/c256/run-5
