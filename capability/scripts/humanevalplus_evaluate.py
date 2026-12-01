@@ -5,9 +5,9 @@ Run from the llm_benchmarks repository root:
   python capability/scripts/humanevalplus_evaluate.py --input capability/results/humanevalplus/gemma-2b/c8/run-1 --dry-run
 
 --input accepts a campaign, cN, run, or model directory, or a generated JSONL file.
-Timestamped runs publish samples_humaneval_<stamp>.jsonl beside the generated
+Timestamped runs publish samples_humanevalplus_<stamp>.jsonl beside the generated
 JSONL and add scores to the existing results_<stamp>.json.
-Only the timestamped layout is supported. Runs with valid scored JSONL are skipped.
+Only the timestamped layout is supported. Scored runs are skipped.
 --dry-run validates inputs without sudo, VM changes, generated-code execution or writes.
 Requires: sudo, virsh, virt-copy-in, virt-customize, virt-cat.
 The working QCOW2 disk is REPLACED for each run. The baseline is preserved.
@@ -38,7 +38,7 @@ EVALPLUS_COMMIT = "e5d0ed0bab96280b60b637ec7f15b5e4841b0cb2"
 EVAL_STATUSES = ("pass", "fail", "timeout")
 GUEST_BENCH_DIRECTORY = "/home/ubuntu/humaneval-bench"
 GUEST_RESULT_PATH = f"{GUEST_BENCH_DIRECTORY}/samples_eval_results.json"
-STAMPED_NAME_PATTERN = re.compile(r"generated_humaneval_([A-Za-z0-9][A-Za-z0-9._+-]*)\.jsonl")
+STAMPED_NAME_PATTERN = re.compile(r"generated_humanevalplus_([A-Za-z0-9][A-Za-z0-9._+-]*)\.jsonl")
 CONCURRENCY_PATTERN = re.compile(r"c([1-9]\d*)")
 RUN_DIRECTORY_PATTERN = re.compile(r"run-([1-9]\d*)")
 EXPECTED_TASK_IDS = {f"HumanEval/{i}" for i in range(164)}
@@ -165,10 +165,11 @@ def read_run(path, results_path, samples_path, concurrency):
 
     raw_metadata = results_path.read_bytes()
     metadata = json.loads(raw_metadata)
-    completed = isinstance(metadata, dict) and metadata.get("status") == "completed"
-    if completed and samples_path.exists():
+
+    if isinstance(metadata, dict) and metadata.get("status") == "completed":
+        # check if generated samples match the sha245 from the metadata
         if not (samples_path.is_file() and "results" in metadata and sha256(samples_path) == metadata.get("samples_sha256")):
-            raise ValueError(f"Mismatched scored JSONL: {samples_path}")
+            raise ValueError(f"Missing or mismatched scored JSONL: {samples_path}")
         return None
 
     snapshot, records = read_generated(path)
@@ -177,7 +178,8 @@ def read_run(path, results_path, samples_path, concurrency):
         task = metadata["configs"]["humanevalplus"]
         settings = task["generation_kwargs"]
         if (
-            (not completed and (metadata["status"] != "generated" or "results" in metadata))
+            metadata["status"] != "generated"
+            or "results" in metadata
             or metadata["generated_sha256"] != hashlib.sha256(snapshot).hexdigest()
             or metadata["evalplus_commit"] != EVALPLUS_COMMIT
             or task["dataset_md5"] != DATASET_MD5
@@ -262,7 +264,7 @@ def jobs_from_args(args):
         candidates = [selected]
     elif selected.is_dir():
         # Bounded discovery: campaign, concurrency, run, or model directory.
-        candidates = [path for prefix in ("c*/run-*/*/", "run-*/*/", "*/", "") for path in selected.glob(prefix + "generated_humaneval_*.jsonl")]
+        candidates = [path for prefix in ("c*/run-*/*/", "run-*/*/", "*/", "") for path in selected.glob(prefix + "generated_humanevalplus_*.jsonl")]
     else:
         raise FileNotFoundError(f"Input does not exist: {selected}")
 
@@ -273,10 +275,10 @@ def jobs_from_args(args):
         concurrency = CONCURRENCY_PATTERN.fullmatch(path.parent.parent.parent.name)
 
         if not (stamp and run and concurrency) or ".replaced" in path.parts:
-            raise ValueError(f"Expected cN/run-R/model/generated_humaneval_<stamp>.jsonl: {path}")
+            raise ValueError(f"Expected cN/run-R/model/generated_humanevalplus_<stamp>.jsonl: {path}")
 
         results_path = path.with_name(f"results_{stamp[1]}.json")
-        samples_path = path.with_name(f"samples_humaneval_{stamp[1]}.jsonl")
+        samples_path = path.with_name(f"samples_humanevalplus_{stamp[1]}.jsonl")
         jobs.append((int(concurrency[1]), int(run[1]), path, results_path, samples_path))
     if not jobs:
         raise ValueError(f"No matching generated runs found at {selected}")

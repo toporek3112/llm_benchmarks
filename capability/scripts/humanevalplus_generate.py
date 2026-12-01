@@ -7,7 +7,7 @@ Run from the llm_benchmarks repository root:
       --concurrencies 8,32,64,128,256 \
       --repetitions 5
 
-Outputs: <output-dir>/cN/run-R/<model-slug>/{generated_humaneval_<UTC>.jsonl,results_<UTC>.json}.
+Outputs: <output-dir>/cN/run-R/<model-slug>/{generated_humanevalplus_<UTC>.jsonl,results_<UTC>.json}.
 date.txt and time.txt are stored directly in run-R.
 The campaign's run_windows.tsv lists completed generation windows, excluding grace and evaluation.
 
@@ -345,7 +345,7 @@ def generate_config(args):
 
         for concurrency in block:
             directory = args.output_dir / f"c{concurrency}" / f"run-{run}" / slug
-            output = directory / f"generated_humaneval_{date}.jsonl"
+            output = directory / f"generated_humanevalplus_{date}.jsonl"
 
             cells.append({"concurrency": concurrency, "run": run, "output_dir": str(directory), "output_path": str(output), "results_path": str(directory / f"results_{date}.json"), "timing_path": str(directory.parent / "date.txt"), "elapsed_path": str(directory.parent / "time.txt")})
 
