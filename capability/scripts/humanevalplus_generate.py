@@ -13,8 +13,8 @@ The campaign's run_windows.tsv lists completed generation windows, excluding gra
 
 Each campaign requires a new output directory; there is no resume or overwrite.
 Grids shuffle a fresh sorted concurrency list within each repetition (default: 5),
-using --schedule-seed (default: 20261126), separate from the fixed inference seed 0.
-random_generation_order.json records the realized order before generation.
+using --schedule-seed (default: 1234), separate from the fixed inference seed 0.
+run_schedule.tsv and run_schedule.tsv.sha256 record the planned order before generation.
 For one job, use --concurrencies 8 --repetitions 1.
 
 --grace-seconds pauses between active runs; --dry-run prints the plan without data reads, file writes or server calls.
@@ -391,7 +391,13 @@ def main():
             raise ValueError("Instruct mode requires a tokenizer with a chat template")
 
     args.output_dir.mkdir(parents=True)
-    atomic_text(args.output_dir / "random_generation_order.json", json.dumps(generation_config, indent=2, ensure_ascii=False) + "\n")
+    schedule_path = args.output_dir / "run_schedule.tsv"
+    with schedule_path.open("x", encoding="utf-8", newline="") as stream:
+        schedule = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        schedule.writerow(("planned_sequence", "schedule_seed", "concurrency", "repetition", "output_dir"))
+        for sequence, cell in enumerate(cells, start=1):
+            schedule.writerow((sequence, args.schedule_seed, cell["concurrency"], cell["run"], Path(cell["timing_path"]).parent))
+    atomic_text(schedule_path.with_name("run_schedule.tsv.sha256"), hashlib.sha256(schedule_path.read_bytes()).hexdigest() + "\n")
 
     with (args.output_dir / "run_windows.tsv").open("x", encoding="utf-8", newline="") as stream:
         windows = csv.writer(stream, delimiter="\t", lineterminator="\n")
