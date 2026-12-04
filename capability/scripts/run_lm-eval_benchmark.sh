@@ -75,24 +75,33 @@ reject_symlinks() {
   done
 }
 
-# The pinned harness writes results_<timestamp>.json and corresponding samples.
+# The pinned harness writes one sample file per configured leaf task, not group.
 has_result_file() {
-  local -a results samples
-  local timestamp
+  local -a results samples task_names
+  local timestamp model_directory task_name sample_file
 
   mapfile -d '' -t results < <(find "$1" -type f -name 'results_*.json' -print0)
   (( ${#results[@]} == 1 )) || return 1
 
-  jq -e -s 'length == 1 and (.[0].results | type == "object" and length > 0)' "${results[0]}" >/dev/null 2>&1 || return 1
+  jq -e -s 'length == 1
+    and (.[0].results | type == "object" and length > 0)
+    and (.[0].configs | type == "object" and length > 0)' "${results[0]}" >/dev/null 2>&1 || return 1
 
   timestamp=${results[0]##*/results_}
   timestamp=${timestamp%.json}
+  model_directory=$(dirname "${results[0]}")
 
-  mapfile -d '' -t samples < <(find "$(dirname "${results[0]}")" -maxdepth 1 -type f \
-    -name "samples_${tasks}_${timestamp}.jsonl" -print0)
-  (( ${#samples[@]} == 1 )) || return 1
+  # Group summaries in .results do not have their own sample files.
+  mapfile -t task_names < <(jq -r '.configs | keys[]' "${results[0]}")
+  mapfile -d '' -t samples < <(find "$model_directory" -maxdepth 1 -type f \
+    -name "samples_*_${timestamp}.jsonl" -print0)
+  (( ${#samples[@]} == ${#task_names[@]} )) || return 1
 
-  jq -e -s 'length > 0 and all(.[]; type == "object")' "${samples[0]}" >/dev/null 2>&1
+  for task_name in "${task_names[@]}"; do
+    sample_file="$model_directory/samples_${task_name}_${timestamp}.jsonl"
+    [[ -s $sample_file && ! -L $sample_file ]] || return 1
+    jq -e -s 'length > 0 and all(.[]; type == "object")' "$sample_file" >/dev/null 2>&1 || return 1
+  done
 }
 
 # Write UTC and Unix timestamps derived from the SAME clock reading.
@@ -355,9 +364,9 @@ for ((i=0; i<${#schedule[@]}; i++)); do
     exit_code=$?
   fi
 
-  # Exit code 0 without a saved result is not a successful benchmark.
+  # Exit code 0 without complete saved artifacts is not a successful benchmark.
   if (( exit_code == 0 )) && ! has_result_file "$output"; then
-    printf 'ERROR: lm-eval exited 0 but no single valid results_*.json was saved: %s\n' "$output" \
+    printf 'ERROR: lm-eval exited 0 but results/sample artifact validation failed: %s\n' "$output" \
       | tee -a "$output/run.log" >&2
     exit_code=1
   fi
