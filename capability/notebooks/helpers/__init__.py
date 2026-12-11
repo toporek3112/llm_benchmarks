@@ -1,12 +1,11 @@
 """Shared helpers for reading capability benchmark results.
 
 Import CapabilityLoader from here, give it the results folder, and call load
-with a campaign name. The returned collection contains run metadata and the
-sample DataFrames for each benchmark.
+with a campaign name. The returned collection contains one run metadata
+DataFrame and one evaluated samples DataFrame.
 """
 
 from .loader import (
-  BenchmarkData,
   BenchmarkSpec,
   CapabilityCollection,
   CapabilityLoader,
@@ -16,7 +15,6 @@ from .loader import (
 )
 
 __all__ = [
-  "BenchmarkData",
   "BenchmarkSpec",
   "CapabilityCollection",
   "CapabilityLoader",
