@@ -222,7 +222,7 @@ else
 fi
 
 build_schedule() {
-  local RANDOM=$schedule_seed
+  RANDOM=$schedule_seed
   local repetition concurrency i j value limit temporary
   local -a order
   schedule=()
