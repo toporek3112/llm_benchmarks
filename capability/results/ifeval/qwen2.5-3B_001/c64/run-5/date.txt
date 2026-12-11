@@ -1,0 +1,8 @@
+started_utc=2026-12-04T13:05:05.123Z
+start_epoch_s=1796389505.123
+finished_utc=2026-12-04T13:07:47.882Z
+end_epoch_s=1796389667.882
+elapsed_seconds=162.758
+status=completed
+exit_code=0
+grace_seconds=120
