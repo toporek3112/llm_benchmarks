@@ -1,0 +1,26 @@
+tasks	model	concurrency	repetition	status	exit_code	started_utc	finished_utc	start_epoch_s	end_epoch_s	elapsed_seconds	output_dir
+humanevalplus	Qwen/Qwen2.5-3B	32	1	completed		2026-12-15T13:11:41.673928Z	2026-12-15T13:12:00.305439Z	1797340301.673928	1797340320.305439	18.631	capability/results/humanevalplus/qwen2.5-3B_002/c32/run-1
+humanevalplus	Qwen/Qwen2.5-3B	64	1	completed		2026-12-15T13:14:01.057524Z	2026-12-15T13:14:16.378865Z	1797340441.057524	1797340456.378865	15.321	capability/results/humanevalplus/qwen2.5-3B_002/c64/run-1
+humanevalplus	Qwen/Qwen2.5-3B	256	1	completed		2026-12-15T13:16:16.894723Z	2026-12-15T13:16:30.774592Z	1797340576.894723	1797340590.774592	13.880	capability/results/humanevalplus/qwen2.5-3B_002/c256/run-1
+humanevalplus	Qwen/Qwen2.5-3B	8	1	completed		2026-12-15T13:18:31.362695Z	2026-12-15T13:19:02.392613Z	1797340711.362695	1797340742.392613	31.030	capability/results/humanevalplus/qwen2.5-3B_002/c8/run-1
+humanevalplus	Qwen/Qwen2.5-3B	128	1	completed		2026-12-15T13:21:02.937674Z	2026-12-15T13:21:17.267124Z	1797340862.937674	1797340877.267124	14.329	capability/results/humanevalplus/qwen2.5-3B_002/c128/run-1
+humanevalplus	Qwen/Qwen2.5-3B	32	2	completed		2026-12-15T13:23:17.913839Z	2026-12-15T13:23:34.596120Z	1797340997.913839	1797341014.596120	16.682	capability/results/humanevalplus/qwen2.5-3B_002/c32/run-2
+humanevalplus	Qwen/Qwen2.5-3B	128	2	completed		2026-12-15T13:25:35.213293Z	2026-12-15T13:25:49.749161Z	1797341135.213293	1797341149.749161	14.536	capability/results/humanevalplus/qwen2.5-3B_002/c128/run-2
+humanevalplus	Qwen/Qwen2.5-3B	64	2	completed		2026-12-15T13:27:50.395353Z	2026-12-15T13:28:05.288552Z	1797341270.395353	1797341285.288552	14.893	capability/results/humanevalplus/qwen2.5-3B_002/c64/run-2
+humanevalplus	Qwen/Qwen2.5-3B	8	2	completed		2026-12-15T13:30:05.978838Z	2026-12-15T13:30:36.802759Z	1797341405.978838	1797341436.802759	30.824	capability/results/humanevalplus/qwen2.5-3B_002/c8/run-2
+humanevalplus	Qwen/Qwen2.5-3B	256	2	completed		2026-12-15T13:32:37.375789Z	2026-12-15T13:32:51.270763Z	1797341557.375789	1797341571.270763	13.895	capability/results/humanevalplus/qwen2.5-3B_002/c256/run-2
+humanevalplus	Qwen/Qwen2.5-3B	32	3	completed		2026-12-15T13:34:51.885618Z	2026-12-15T13:35:08.336077Z	1797341691.885618	1797341708.336077	16.450	capability/results/humanevalplus/qwen2.5-3B_002/c32/run-3
+humanevalplus	Qwen/Qwen2.5-3B	128	3	completed		2026-12-15T13:37:08.863743Z	2026-12-15T13:37:23.027876Z	1797341828.863743	1797341843.027876	14.164	capability/results/humanevalplus/qwen2.5-3B_002/c128/run-3
+humanevalplus	Qwen/Qwen2.5-3B	256	3	completed		2026-12-15T13:39:23.748916Z	2026-12-15T13:39:37.568350Z	1797341963.748916	1797341977.568350	13.819	capability/results/humanevalplus/qwen2.5-3B_002/c256/run-3
+humanevalplus	Qwen/Qwen2.5-3B	64	3	completed		2026-12-15T13:41:38.081587Z	2026-12-15T13:41:53.091079Z	1797342098.081587	1797342113.091079	15.009	capability/results/humanevalplus/qwen2.5-3B_002/c64/run-3
+humanevalplus	Qwen/Qwen2.5-3B	8	3	completed		2026-12-15T13:43:53.682200Z	2026-12-15T13:44:24.434424Z	1797342233.682200	1797342264.434424	30.752	capability/results/humanevalplus/qwen2.5-3B_002/c8/run-3
+humanevalplus	Qwen/Qwen2.5-3B	128	4	completed		2026-12-15T13:46:24.959715Z	2026-12-15T13:46:39.229788Z	1797342384.959715	1797342399.229788	14.270	capability/results/humanevalplus/qwen2.5-3B_002/c128/run-4
+humanevalplus	Qwen/Qwen2.5-3B	64	4	completed		2026-12-15T13:48:39.884612Z	2026-12-15T13:48:54.841503Z	1797342519.884612	1797342534.841503	14.957	capability/results/humanevalplus/qwen2.5-3B_002/c64/run-4
+humanevalplus	Qwen/Qwen2.5-3B	32	4	completed		2026-12-15T13:50:55.389757Z	2026-12-15T13:51:11.756575Z	1797342655.389757	1797342671.756575	16.367	capability/results/humanevalplus/qwen2.5-3B_002/c32/run-4
+humanevalplus	Qwen/Qwen2.5-3B	256	4	completed		2026-12-15T13:53:12.360203Z	2026-12-15T13:53:26.397380Z	1797342792.360203	1797342806.397380	14.037	capability/results/humanevalplus/qwen2.5-3B_002/c256/run-4
+humanevalplus	Qwen/Qwen2.5-3B	8	4	completed		2026-12-15T13:55:26.976012Z	2026-12-15T13:55:57.844049Z	1797342926.976012	1797342957.844049	30.868	capability/results/humanevalplus/qwen2.5-3B_002/c8/run-4
+humanevalplus	Qwen/Qwen2.5-3B	32	5	completed		2026-12-15T13:57:58.434423Z	2026-12-15T13:58:14.925710Z	1797343078.434423	1797343094.925710	16.491	capability/results/humanevalplus/qwen2.5-3B_002/c32/run-5
+humanevalplus	Qwen/Qwen2.5-3B	64	5	completed		2026-12-15T14:00:15.469364Z	2026-12-15T14:00:30.669870Z	1797343215.469364	1797343230.669870	15.200	capability/results/humanevalplus/qwen2.5-3B_002/c64/run-5
+humanevalplus	Qwen/Qwen2.5-3B	8	5	completed		2026-12-15T14:02:31.242695Z	2026-12-15T14:03:01.888636Z	1797343351.242695	1797343381.888636	30.646	capability/results/humanevalplus/qwen2.5-3B_002/c8/run-5
+humanevalplus	Qwen/Qwen2.5-3B	128	5	completed		2026-12-15T14:05:02.476912Z	2026-12-15T14:05:16.920479Z	1797343502.476912	1797343516.920479	14.444	capability/results/humanevalplus/qwen2.5-3B_002/c128/run-5
+humanevalplus	Qwen/Qwen2.5-3B	256	5	completed		2026-12-15T14:07:17.692319Z	2026-12-15T14:07:32.353932Z	1797343637.692319	1797343652.353932	14.662	capability/results/humanevalplus/qwen2.5-3B_002/c256/run-5
